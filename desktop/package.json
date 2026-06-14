@@ -1,0 +1,17 @@
+{
+  "name": "serra-ai-desktop",
+  "version": "1.0.0",
+  "description": "Premium multi-platform desktop container wrappers for Serra AI",
+  "main": "main.js",
+  "scripts": {
+    "build": "tsc main.ts preload.ts",
+    "start": "tsc main.ts preload.ts && electron ."
+  },
+  "dependencies": {
+    "electron-updater": "^6.1.4"
+  },
+  "devDependencies": {
+    "electron": "^28.1.0",
+    "typescript": "^5.1.3"
+  }
+}

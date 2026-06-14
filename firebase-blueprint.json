@@ -1,0 +1,154 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User account configuration status and capabilities",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique user identifier matching request.auth.uid" },
+        "email": { "type": "string", "format": "email", "description": "User email address claim" },
+        "name": { "type": "string", "description": "Display nickname in uppercase format" },
+        "avatar": { "type": "string", "description": "Base64 or external url image asset" },
+        "tier": { "type": "string", "enum": ["Free", "Pro", "Enterprise"], "description": "Active subscription entitlement tier" },
+        "joinedAt": { "type": "string", "description": "UTC date string of registration" },
+        "promptsCount": { "type": "integer", "description": "Total prompts executed count for quota monitoring" },
+        "tokensEstimated": { "type": "integer", "description": "Accumulative token counters" }
+      },
+      "required": ["id", "email", "name", "tier", "joinedAt"]
+    },
+    "ChatNode": {
+      "title": "ChatNode",
+      "description": "Individual conversational session threads folder",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Alphanumeric thread pointer" },
+        "userId": { "type": "string", "description": "Owner identifier tracking back to Users collection" },
+        "title": { "type": "string", "description": "Dynamic or custom prompt folder title" },
+        "createdAt": { "type": "string", "description": "Session creation date-time" },
+        "lastUpdatedAt": { "type": "string", "description": "Last speech interaction timestamp" }
+      },
+      "required": ["id", "userId", "title", "createdAt", "lastUpdatedAt"]
+    },
+    "MessageSpeech": {
+      "title": "MessageSpeech",
+      "description": "Individual bubble exchange within a Chat Thread",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Logical bubble pointer" },
+        "chatId": { "type": "string", "description": "Parent Chat Thread pointer" },
+        "role": { "type": "string", "enum": ["user", "model", "assistant", "system"], "description": "The speaker persona node" },
+        "content": { "type": "string", "description": "Speech markdown string" },
+        "timestamp": { "type": "string", "description": "Localized speaking timestamp" },
+        "attachedFiles": {
+          "type": "array",
+          "description": "Any Base64 attachments appended during prompt submissions"
+        }
+      },
+      "required": ["id", "chatId", "role", "content", "timestamp"]
+    },
+    "MemoryFact": {
+      "title": "MemoryFact",
+      "description": "Intelligent extracted conversational preference or profile facts",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Cognitive vector pointer" },
+        "userId": { "type": "string", "description": "User owner uid" },
+        "text": { "type": "string", "description": "Core descriptive guideline" },
+        "category": { "type": "string", "description": "Extracted topic group" },
+        "timestamp": { "type": "string", "description": "Cognitive capture date stamp" }
+      },
+      "required": ["id", "userId", "text", "category", "timestamp"]
+    },
+    "AISetting": {
+      "title": "AISetting",
+      "description": "Customizable neural execution temperature and injections",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner tracking uid" },
+        "temperature": { "type": "number", "description": "Creativity slider metrics" },
+        "systemInstruction": { "type": "string", "description": "Base guidelines prompt injection overrides" },
+        "userNickname": { "type": "string", "description": "Preferred default addressing handle" },
+        "memoryEnabled": { "type": "boolean", "description": "Toggle active facts aggregation functions" }
+      },
+      "required": ["userId", "temperature", "systemInstruction", "userNickname", "memoryEnabled"]
+    },
+    "UserSubscription": {
+      "title": "UserSubscription",
+      "description": "Active billing entitlements and Stripe links",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "planId": { "type": "string", "enum": ["Free", "Pro", "Enterprise"] },
+        "status": { "type": "string" },
+        "stripeSubscriptionId": { "type": "string" },
+        "stripeCustomerId": { "type": "string" },
+        "billingPeriod": { "type": "string", "enum": ["monthly", "yearly"] },
+        "currentPeriodStart": { "type": "string" },
+        "currentPeriodEnd": { "type": "string" }
+      },
+      "required": ["userId", "planId", "status", "billingPeriod", "currentPeriodStart", "currentPeriodEnd"]
+    },
+    "UsageLog": {
+      "title": "UsageLog",
+      "description": "Daily consumption metrics used to guard quotas",
+      "type": "object",
+      "properties": {
+        "messagesCount": { "type": "integer" },
+        "tokensCount": { "type": "integer" },
+        "fileCount": { "type": "integer" },
+        "visionCount": { "type": "integer" },
+        "voiceMsEstimate": { "type": "integer" },
+        "resetAt": { "type": "string" }
+      },
+      "required": ["messagesCount", "tokensCount", "fileCount", "visionCount", "voiceMsEstimate", "resetAt"]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "Secure billing receipt summaries",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "amount": { "type": "string" },
+        "date": { "type": "string" },
+        "status": { "type": "string" },
+        "planName": { "type": "string" }
+      },
+      "required": ["id", "userId", "amount", "date", "status", "planName"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "User accounts, profile states, and authentication status metadata directory"
+    },
+    "/users/{userId}/chats/{chatId}": {
+      "schema": "ChatNode",
+      "description": "Subcollection tracking session threads folders mapped to each specific user"
+    },
+    "/users/{userId}/chats/{chatId}/messages/{messageId}": {
+      "schema": "MessageSpeech",
+      "description": "Conversational bubbles belonging to a designated thread folder"
+    },
+    "/users/{userId}/memories/{memoryId}": {
+      "schema": "MemoryFact",
+      "description": "Extracted user workflow preference details used as automated system injections"
+    },
+    "/users/{userId}/settings/workspace": {
+      "schema": "AISetting",
+      "description": "A single document detailing settings variables synced directly to the user"
+    },
+    "/subscriptions/{userId}": {
+      "schema": "UserSubscription",
+      "description": "Active Stripe subscription configuration and validity status node"
+    },
+    "/usage_logs/{logId}": {
+      "schema": "UsageLog",
+      "description": "Daily metric counters to verify user rate limitations"
+    },
+    "/invoices/{invoiceId}": {
+      "schema": "Invoice",
+      "description": "Historic billing receipts issued by the gateway"
+    }
+  }
+}

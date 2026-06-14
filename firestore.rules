@@ -1,0 +1,243 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Global Safety Net Default-Deny Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Global Validation Primitives (Phase 3)
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Only allow verified email sessions for write modifications if necessary
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        request.auth.token.email == 'mbalizistudents@gmail.com'
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    // Utility getters to avoid NPE inside read/delete scopes (request.resource is null on read/delete)
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // --- Entity Specific Validators ---
+
+    // Validates a UserProfile document shape in /users/{userId}
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['id', 'email', 'name', 'avatar', 'tier', 'joinedAt', 'promptsCount', 'tokensEstimated'])
+        && data.keys().size() == 8
+        && data.id is string && data.id.size() <= 128
+        && data.email is string && data.email.size() <= 320
+        && data.name is string && data.name.size() <= 100
+        && data.avatar is string && data.avatar.size() <= 100000 // Support Base64 inline icons
+        && data.tier is string && (data.tier == 'Free' || data.tier == 'Pro' || data.tier == 'Enterprise')
+        && data.joinedAt is string && data.joinedAt.size() <= 50
+        && data.promptsCount is int && data.promptsCount >= 0
+        && data.tokensEstimated is int && data.tokensEstimated >= 0;
+    }
+
+    // Validates a ChatNode document shape inside /users/{userId}/chats/{chatId}
+    function isValidChatNode(data) {
+      return data.keys().hasAll(['id', 'userId', 'title', 'createdAt', 'lastUpdatedAt'])
+        && data.keys().size() == 5
+        && data.id is string && data.id.size() <= 128
+        && data.userId is string && data.userId.size() <= 128
+        && data.title is string && data.title.size() <= 200
+        && data.createdAt is string && data.createdAt.size() <= 50
+        && data.lastUpdatedAt is string && data.lastUpdatedAt.size() <= 50;
+    }
+
+    // Validates a MessageSpeech document shape inside /users/{userId}/chats/{chatId}/messages/{messageId}
+    function isValidMessageSpeech(data) {
+      return data.keys().hasAll(['id', 'chatId', 'role', 'content', 'timestamp'])
+        && data.keys().size() >= 5
+        && data.id is string && data.id.size() <= 128
+        && data.chatId is string && data.chatId.size() <= 128
+        && data.role is string && (data.role == 'user' || data.role == 'model' || data.role == 'assistant' || data.role == 'system')
+        && data.content is string && data.content.size() <= 1000000 // Allow large markdown speeches
+        && data.timestamp is string && data.timestamp.size() <= 50;
+    }
+
+    // Validates a MemoryFact document shape in /users/{userId}/memories/{memoryId}
+    function isValidMemoryFact(data) {
+      return data.keys().hasAll(['id', 'userId', 'text', 'category', 'timestamp'])
+        && data.keys().size() == 5
+        && data.id is string && data.id.size() <= 128
+        && data.userId is string && data.userId.size() <= 128
+        && data.text is string && data.text.size() <= 2000
+        && data.category is string && data.category.size() <= 100
+        && data.timestamp is string && data.timestamp.size() <= 50;
+    }
+
+    // Validates an AISetting document shape in /users/{userId}/settings/workspace
+    function isValidAISetting(data) {
+      return data.keys().hasAll(['userId', 'temperature', 'systemInstruction', 'userNickname', 'memoryEnabled'])
+        && data.keys().size() == 5
+        && data.userId is string && data.userId.size() <= 128
+        // Convert to float/double checks
+        && data.temperature is number && data.temperature >= 0.0 && data.temperature <= 2.0
+        && data.systemInstruction is string && data.systemInstruction.size() <= 5000
+        && data.userNickname is string && data.userNickname.size() <= 100
+        && data.memoryEnabled is bool;
+    }
+
+    // --- Firestore Collection Match Paths ---
+
+    // 1. Users collection path with PII Isolation Strategy
+    match /users/{userId} {
+      allow get, list: if isOwner(userId) || isAdmin();
+      
+      // Creating the user account requires valid structure + authentication match
+      allow create: if isOwner(userId) && isValidUserProfile(incoming());
+      
+      // Users can edit fields like 'name', 'avatar', but NOT self-promote subscriptions ('tier') or falsify logs ('id', 'email')
+      // Admins are permitted to perform administrative updates (e.g., banning user, overriding tier)
+      allow update: if (isOwner(userId) 
+        && isValidUserProfile(incoming()) 
+        && incoming().id == existing().id
+        && incoming().email == existing().email
+        && incoming().joinedAt == existing().joinedAt
+        // Prevent Privilege Escalation on payment status (Self-Assigned Tier Role update blockage)
+        && (incoming().tier == existing().tier || existing().tier == 'Enterprise')
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'avatar', 'promptsCount', 'tokensEstimated']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'avatar']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['promptsCount', 'tokensEstimated'])
+        )) || isAdmin();
+
+      allow delete: if isAdmin(); // Admins are permitted to purge or soft-delete accounts
+
+      // 2. Chats sub-collection path
+      match /chats/{chatId} {
+        allow get: if isOwner(userId) && isValidId(chatId);
+        allow list: if isOwner(userId); // Restricted to matching index queries
+        
+        allow create: if isOwner(userId) 
+          && isValidId(chatId) 
+          && isValidChatNode(incoming())
+          && incoming().userId == userId; // Relational safety check
+          
+        allow update: if isOwner(userId) 
+          && isValidId(chatId) 
+          && isValidChatNode(incoming())
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && (
+            // Action 1: Rename chat
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'lastUpdatedAt']) ||
+            // Action 2: Bump update time
+            incoming().diff(existing()).affectedKeys().hasOnly(['lastUpdatedAt'])
+          );
+          
+        allow delete: if isOwner(userId) && isValidId(chatId);
+
+        // 3. Message Speeches subcollection
+        match /messages/{messageId} {
+          allow get: if isOwner(userId) && isValidId(chatId) && isValidId(messageId);
+          allow list: if isOwner(userId) && isValidId(chatId);
+          
+          allow create: if isOwner(userId) 
+            && isValidId(chatId) 
+            && isValidId(messageId) 
+            && isValidMessageSpeech(incoming())
+            && incoming().chatId == chatId; // Atomicity/relational validity check
+            
+          allow update: if isOwner(userId) 
+            && isValidId(chatId) 
+            && isValidId(messageId) 
+            && isValidMessageSpeech(incoming())
+            && incoming().id == existing().id
+            && incoming().chatId == existing().chatId
+            && incoming().role == existing().role
+            && incoming().timestamp == existing().timestamp
+            && incoming().diff(existing()).affectedKeys().hasOnly(['content']); // Users can only edit previous text
+            
+          allow delete: if isOwner(userId) && isValidId(chatId) && isValidId(messageId);
+        }
+      }
+
+      // 4. Memory dynamic facts subcollection
+      match /memories/{memoryId} {
+        allow get: if isOwner(userId) && isValidId(memoryId);
+        allow list: if isOwner(userId);
+        
+        allow create: if isOwner(userId) 
+          && isValidId(memoryId) 
+          && isValidMemoryFact(incoming())
+          && incoming().userId == userId;
+          
+        allow update: if isOwner(userId) 
+          && isValidId(memoryId) 
+          && isValidMemoryFact(incoming())
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().timestamp == existing().timestamp
+          && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'category']);
+          
+        allow delete: if isOwner(userId) && isValidId(memoryId);
+      }
+
+      // 5. AISettings Workspace document singleton
+      match /settings/workspace {
+        allow get: if isOwner(userId);
+        allow list: if isOwner(userId);
+        
+        allow create: if isOwner(userId) && isValidAISetting(incoming()) && incoming().userId == userId;
+        allow update: if isOwner(userId) && isValidAISetting(incoming()) 
+          && incoming().userId == existing().userId
+          && incoming().diff(existing()).affectedKeys().hasOnly(['temperature', 'systemInstruction', 'userNickname', 'memoryEnabled']);
+        allow delete: if false; // Maintain workspace setup configurations permanently
+      }
+    }
+
+    // 6. Subscriptions collection (owner-level access + Admin override)
+    match /subscriptions/{userId} {
+      allow read, write: if isOwner(userId) || isAdmin();
+    }
+
+    // 7. Usage Logs collection (signed-in user access for quota checks)
+    match /usage_logs/{logId} {
+      allow read, write: if isSignedIn();
+    }
+
+    // 8. Invoices collection (owner retrieval list + Admin financial view)
+    match /invoices/{invoiceId} {
+      allow read: if (isSignedIn() && resource.data.userId == request.auth.uid) || isAdmin();
+      allow write: if isAdmin(); // Let admins issue/refund transactions
+    }
+
+    // 9. Admin Directory (Role clearances lookups)
+    match /admins/{userId} {
+      allow read: if isSignedIn(); // Allow reading metadata role maps
+      allow write: if isAdmin() || (isSignedIn() && request.auth.token.email == 'mbalizistudents@gmail.com');
+    }
+
+    // 10. Audit Telemetry Activity Logs
+    match /system_logs/{logId} {
+      allow read: if isAdmin();
+      allow write: if isSignedIn(); // Allow authenticated nodes or workers to report telemetry
+    }
+  }
+}
